@@ -19,6 +19,7 @@ import {
   type SuggestedUser,
   type AffiliateProduct,
   type BoostedAd,
+  type FeaturedPlacement,
   type FeedPage,
   type Post,
   type Poll,
@@ -2829,12 +2830,13 @@ export class CcPlatformSdk {
     // Handle case where collection is not an array (e.g., empty response or different format)
     if (!Array.isArray(collection)) {
       console.warn(`fetchFeedPage: Expected array from ${endpoint}, got:`, typeof collection);
-      return { ulids: [], posts: [], nextCursor: null };
+      return { ulids: [], posts: [], nextCursor: null, ...this.extractFeaturedFromEnvelope(response) };
     }
 
     // Handle empty collection
+    // (the featured placement can still be live when the organic page is empty)
     if (collection.length === 0) {
-      return { ulids: [], posts: [], nextCursor: null };
+      return { ulids: [], posts: [], nextCursor: null, ...this.extractFeaturedFromEnvelope(response) };
     }
 
     const nextCursor = this.extractNextCursor(envelope);
@@ -2872,7 +2874,7 @@ export class CcPlatformSdk {
           await cache.appendToFeedResource(cacheKey, ulids, nextCursor ?? null);
         }
       }
-      return { ulids, posts, nextCursor: nextCursor ?? null };
+      return { ulids, posts, nextCursor: nextCursor ?? null, ...this.extractFeaturedFromEnvelope(response) };
     }
 
     const ulids = collection.map((item) => item.ulid).filter(Boolean);
@@ -2992,7 +2994,41 @@ export class CcPlatformSdk {
       nextCursor,
       ...(affiliateProducts?.length ? { affiliateProducts, affiliateFrequency } : {}),
       ...(boostedAds?.length ? { boostedAds, adFrequency, adFirstSlot } : {}),
+      ...this.extractFeaturedFromEnvelope(response),
     };
+  }
+
+  /**
+   * Read the featured home placement from a feed envelope (sibling to 'data',
+   * like boostedAds). The API only sends it on the first page of the home
+   * feeds and omits the key when nothing is live, so the property is only set
+   * when the key is present: an object passes through, an explicit `null`
+   * stays `null`, and an absent key leaves `featured` undefined.
+   */
+  private extractFeaturedFromEnvelope(response: unknown): { featured?: FeaturedPlacement | null } {
+    if (!response || typeof response !== "object" || Array.isArray(response)) return {};
+    const rawEnvelope = response as Record<string, unknown>;
+    const envelopeData = rawEnvelope.data;
+    // Prefer the top-level key; fall back to the same nesting boostedAds tolerates
+    // (a data object that carries the key). A list in `data` has no keys to read.
+    let featured: unknown;
+    let present = false;
+    if (Object.prototype.hasOwnProperty.call(rawEnvelope, "featured")) {
+      featured = rawEnvelope.featured;
+      present = true;
+    } else if (
+      envelopeData &&
+      typeof envelopeData === "object" &&
+      !Array.isArray(envelopeData) &&
+      Object.prototype.hasOwnProperty.call(envelopeData, "featured")
+    ) {
+      featured = (envelopeData as Record<string, unknown>).featured;
+      present = true;
+    }
+    if (!present) return {};
+    if (featured === null) return { featured: null };
+    if (typeof featured !== "object" || Array.isArray(featured)) return {};
+    return { featured: featured as FeaturedPlacement };
   }
 
   // ─────────────────────────────────────────────────────────────────────────
