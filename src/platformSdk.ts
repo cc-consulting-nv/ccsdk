@@ -20,6 +20,8 @@ import {
   type AffiliateProduct,
   type BoostedAd,
   type FeaturedPlacement,
+  type FeaturedPlacementEventResponse,
+  type FeaturedPlacementEventType,
   type FeedPage,
   type Post,
   type Poll,
@@ -2999,6 +3001,31 @@ export class CcPlatformSdk {
       ...(boostedAds?.length ? { boostedAds, adFrequency, adFirstSlot } : {}),
       ...(await featured),
     };
+  }
+
+  /**
+   * Record that the signed-in member saw (`view`) or opened (`open`) a featured
+   * placement. Use `FeedPage.featured.ulid`. A `first_view` placement keeps
+   * coming back on page 1 until a `view` is recorded; `open` also counts as a
+   * view. Repeats are idempotent: the server keeps the first time of each.
+   *
+   * `recorded` is `false` when the server ignored the event: an admin preview
+   * (`preview: true`), a window that is not live, or a post the member cannot
+   * see. Requires a signed-in member (401 otherwise).
+   *
+   * POST /v1/featured-placements/{ulid}/events
+   *
+   * @category Feeds
+   */
+  async recordFeaturedPlacementEvent(
+    placementUlid: string,
+    type: FeaturedPlacementEventType,
+    options?: { preview?: boolean },
+  ): Promise<FeaturedPlacementEventResponse> {
+    return this.client.post<FeaturedPlacementEventResponse>(
+      `/v1/featured-placements/${placementUlid}/events`,
+      { body: options?.preview ? { type, preview: true } : { type } },
+    );
   }
 
   /**
