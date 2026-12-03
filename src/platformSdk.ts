@@ -19,6 +19,7 @@ import {
   type SuggestedUser,
   type AffiliateProduct,
   type BoostedAd,
+  type FeaturedPlacement,
   type FeedPage,
   type Post,
   type Poll,
@@ -2823,18 +2824,22 @@ export class CcPlatformSdk {
       query: Object.keys(queryParams).length > 0 ? queryParams : undefined,
     });
 
+    // Hydrate the featured post alongside the organic page instead of after it.
+    const featured = this.resolveFeatured(response);
+
     const envelope = response as ApiEnvelope<any[]>;
     const collection = this.unwrap<any[]>(envelope);
 
     // Handle case where collection is not an array (e.g., empty response or different format)
     if (!Array.isArray(collection)) {
       console.warn(`fetchFeedPage: Expected array from ${endpoint}, got:`, typeof collection);
-      return { ulids: [], posts: [], nextCursor: null };
+      return { ulids: [], posts: [], nextCursor: null, ...(await featured) };
     }
 
     // Handle empty collection
+    // (the featured placement can still be live when the organic page is empty)
     if (collection.length === 0) {
-      return { ulids: [], posts: [], nextCursor: null };
+      return { ulids: [], posts: [], nextCursor: null, ...(await featured) };
     }
 
     const nextCursor = this.extractNextCursor(envelope);
@@ -2872,7 +2877,7 @@ export class CcPlatformSdk {
           await cache.appendToFeedResource(cacheKey, ulids, nextCursor ?? null);
         }
       }
-      return { ulids, posts, nextCursor: nextCursor ?? null };
+      return { ulids, posts, nextCursor: nextCursor ?? null, ...(await featured) };
     }
 
     const ulids = collection.map((item) => item.ulid).filter(Boolean);
@@ -2992,7 +2997,64 @@ export class CcPlatformSdk {
       nextCursor,
       ...(affiliateProducts?.length ? { affiliateProducts, affiliateFrequency } : {}),
       ...(boostedAds?.length ? { boostedAds, adFrequency, adFirstSlot } : {}),
+      ...(await featured),
     };
+  }
+
+  /**
+   * Read the featured home placement from a feed envelope (sibling to 'data',
+   * like boostedAds; a data object carrying the key is tolerated too) and
+   * hydrate its post. The API sends `post` as a skinny feed row (ulid, userId,
+   * commentCount... no body or media), so it goes through fetchPostsBatch like
+   * an organic feed item. An absent key, a malformed value, or a post that
+   * cannot be hydrated leaves `featured` undefined; an explicit `null` stays
+   * `null`. Never throws: a broken placement must not break the feed page.
+   */
+  private async resolveFeatured(response: unknown): Promise<{ featured?: FeaturedPlacement | null }> {
+    if (!response || typeof response !== "object" || Array.isArray(response)) return {};
+    const env = response as Record<string, any>;
+    const data = env.data;
+    const src = "featured" in env
+      ? env
+      : data && typeof data === "object" && !Array.isArray(data) && "featured" in data ? data : null;
+    if (!src) return {};
+    const raw = src.featured;
+    if (raw === null) return { featured: null };
+    if (!raw || typeof raw !== "object" || typeof raw.ulid !== "string" || typeof raw.post?.ulid !== "string") {
+      return {};
+    }
+
+    const card = raw.post as Record<string, any>;
+    const id = card.ulid as Ulid;
+    const userId = card.userId || card.user_ulid || card.userULID;
+    try {
+      let post = (await this.fetchPostsBatch([id]))[id];
+      // Same staleness rule as organic items: the feed row's updatedAtEpoch wins over the cache.
+      if (post && card.updatedAtEpoch && post.updatedAtEpoch && card.updatedAtEpoch !== post.updatedAtEpoch) {
+        await (await this.cachePromise).invalidatePost(id);
+        post = (await this.fetchPostsBatch([id]))[id];
+      }
+      if (!post) return {};
+      if (userId) {
+        await this.hydrateUsersFromHints([{ userId, userUpdatedAt: card.userUpdatedAtEpoch || card.userUpdatedAt }]);
+      }
+      return {
+        featured: {
+          ...(raw as FeaturedPlacement),
+          post: {
+            ...post,
+            userId: post.userId || userId,
+            groupUlid: post.groupUlid || card.groupUlid,
+            groupName: post.groupName || card.groupName,
+            commentCount: card.commentCount ?? post.commentCount,
+            isLikedByProfileUser: card.isLikedByProfileUser,
+          } as Post,
+        },
+      };
+    } catch (err) {
+      this.log("[SDK] featured placement hydration failed", err);
+      return {};
+    }
   }
 
   // ─────────────────────────────────────────────────────────────────────────

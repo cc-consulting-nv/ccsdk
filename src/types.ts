@@ -266,6 +266,49 @@ export interface FeedPage {
   adFrequency?: number;
   /** 0-based index of the FIRST boosted ad slot (default 3) */
   adFirstSlot?: number;
+  /**
+   * Live featured home placement. The API sends this only on the FIRST page
+   * (no cursor) of `/v1/feeds/timeline` and `/v1/feeds/following`, and only
+   * when the request has no `user` filter and `types` is absent or exactly
+   * `post,video`. It omits the key when there is no live placement.
+   *
+   * The organic copy of the featured post is removed from the first page's
+   * `posts` only. Later (cursor) pages can still contain it, so dedupe against
+   * `featured.post.ulid` when rendering. `featured.post` is hydrated by the
+   * SDK, ready to render like any other feed post.
+   *
+   * `undefined` (key absent) and `null` both mean "no placement"; treat them
+   * the same. May be present even when `posts` is empty.
+   */
+  featured?: FeaturedPlacement | null;
+}
+
+/**
+ * How a featured placement is shown.
+ * - `first_view`: shown once to each member until they have seen it.
+ * - `timed`: shown to everyone until `ends_at`.
+ *
+ * @category Feeds
+ */
+export type FeaturedPlacementMode = "first_view" | "timed";
+
+/**
+ * A featured home placement from the feed envelope (`featured` sibling of
+ * `data`). Placement keys are passed through as the API sends them
+ * (snake_case). `post` is hydrated by the SDK into a full {@link Post}; the
+ * placement is dropped if the post cannot be fetched.
+ *
+ * @category Feeds
+ */
+export interface FeaturedPlacement {
+  /** Placement ULID (used when recording view/open events). */
+  ulid: string;
+  /** Placement mode. */
+  mode: FeaturedPlacementMode;
+  /** ISO 8601 time the placement ends. */
+  ends_at: string;
+  /** The featured post, hydrated (same shape as `FeedPage.posts` items). */
+  post: Post;
 }
 
 /**
