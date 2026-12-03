@@ -301,7 +301,7 @@ export type FeaturedPlacementMode = "first_view" | "timed";
  * @category Feeds
  */
 export interface FeaturedPlacement {
-  /** Placement ULID (used when recording view/open events). */
+  /** Placement ULID; pass it to `recordFeaturedPlacementEvent`. */
   ulid: string;
   /** Placement mode. */
   mode: FeaturedPlacementMode;
@@ -309,6 +309,23 @@ export interface FeaturedPlacement {
   ends_at: string;
   /** The featured post, hydrated (same shape as `FeedPage.posts` items). */
   post: Post;
+}
+
+/**
+ * Member event on a featured placement. `open` also counts as a view.
+ *
+ * @category Feeds
+ */
+export type FeaturedPlacementEventType = "view" | "open";
+
+/**
+ * Response of `recordFeaturedPlacementEvent`.
+ *
+ * @category Feeds
+ */
+export interface FeaturedPlacementEventResponse {
+  /** `false` when the server ignored the event (admin preview, window not live, post not visible). */
+  recorded: boolean;
 }
 
 /**

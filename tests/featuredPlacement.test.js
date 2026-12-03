@@ -50,7 +50,7 @@ function assertFeatured(featured, mode = FEATURED.mode) {
 function createSdk(handler) {
   const calls = [];
   const fetchImpl = async (url, init) => {
-    calls.push({ url: String(url), method: init?.method || "GET" });
+    calls.push({ url: String(url), method: init?.method || "GET", body: init?.body ? JSON.parse(init.body) : null });
     let result = handler(String(url));
     // The featured post is hydrated through the same batched POST /v1/posts.
     if (String(url) === `${baseUrl}/v1/posts`) {
@@ -219,4 +219,24 @@ test("fetchFeedPage drops the placement when its post cannot be hydrated, and ke
   } finally {
     console.warn = warn;
   }
+});
+
+test("recordFeaturedPlacementEvent posts the event type for the placement", async () => {
+  const { sdk, calls } = createSdk(() => ({ recorded: true }));
+
+  const res = await sdk.recordFeaturedPlacementEvent(FEATURED.ulid, "view");
+
+  assert.equal(calls[0].method, "POST");
+  assert.equal(calls[0].url, `${baseUrl}/v1/featured-placements/${FEATURED.ulid}/events`);
+  assert.deepEqual(calls[0].body, { type: "view" });
+  assert.deepEqual(res, { recorded: true });
+});
+
+test("recordFeaturedPlacementEvent sends preview only when asked", async () => {
+  const { sdk, calls } = createSdk(() => ({ recorded: false }));
+
+  const res = await sdk.recordFeaturedPlacementEvent(FEATURED.ulid, "open", { preview: true });
+
+  assert.deepEqual(calls[0].body, { type: "open", preview: true });
+  assert.equal(res.recorded, false);
 });
